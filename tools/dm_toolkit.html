@@ -420,6 +420,12 @@ body::before {
 .modal-body { padding: 20px; overflow-y: auto; }
 .modal-body textarea { width: 100%; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); padding: 8px 10px; font-size: 13px; resize: vertical; font-family: inherit; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.notes-modal-box { width: 620px; }
+.notes-tab-row { display: flex; gap: 6px; margin-bottom: 16px; }
+.notes-tab-btn { flex: 1; padding: 8px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-dim); font-size: 13px; cursor: pointer; transition: all 0.15s; }
+.notes-tab-btn.active { background: rgba(212,175,55,0.15); color: var(--gold); border-color: var(--gold); }
+.notes-field { margin-bottom: 14px; }
+.notes-field label { display: block; font-size: 11px; color: var(--gold); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em; }
 
 /* ── DM Learning Guide ── */
 .guide-tool { display: flex; height: 100%; min-height: 0; line-height: 1.7; font-family: Georgia, 'Times New Roman', serif; overflow: hidden; }
@@ -2829,6 +2835,12 @@ function SessionTool() {
   const [createError, setCreateError] = useState('');
   const chatHistoryRef = useRef(null);
   const searchTimerRef = useRef(null);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [notesTab, setNotesTab] = useState('quick');
+  const [notesFreeform, setNotesFreeform] = useState('');
+  const [notesStructured, setNotesStructured] = useState({ keyEvents:'', npcsEncountered:'', lootFound:'', playerDecisions:'', nextHook:'' });
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSaved, setNotesSaved] = useState(false);
 
   function scrollToBottom() {
     setTimeout(() => {
@@ -2885,6 +2897,31 @@ function SessionTool() {
     } finally { setCreating(false); }
   }
 
+  async function loadNotes() {
+    if (!activeCampaign || !sessionNumber) return;
+    try {
+      const res = await fetch(`/api/session/notes/${activeCampaign}/${sessionNumber}`);
+      if (res.ok) {
+        const data = await res.json();
+        setNotesFreeform(data.freeform || '');
+        setNotesStructured(data.structured || { keyEvents:'', npcsEncountered:'', lootFound:'', playerDecisions:'', nextHook:'' });
+      }
+    } catch (e) {}
+  }
+
+  async function saveNotes() {
+    setNotesSaving(true);
+    try {
+      await fetch('/api/session/notes/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ campaign: activeCampaign, sessionNumber, freeform: notesFreeform, structured: notesStructured })
+      });
+      setNotesSaved(true);
+      setTimeout(() => setNotesSaved(false), 2500);
+    } catch (e) {}
+    finally { setNotesSaving(false); }
+  }
+
   async function beginSession(resume = false) {
     setLoading(true);
     if (resume) {
@@ -2910,6 +2947,7 @@ function SessionTool() {
       const data = await res.json();
       setParty((data.players || []).filter(p => p.campaign === activeCampaign));
     } catch (e) { setParty([]); }
+    loadNotes();
     setView('live'); setLoading(false);
   }
 
@@ -2983,18 +3021,6 @@ function SessionTool() {
     const concept = cleaned.length > 200 ? cleaned.substring(0, 200) + "..." : cleaned;
     setHandoffData({ type, concept, location: concept, encounter: concept });
     setActiveTab(type === 'NPC' ? 'npc' : type === 'SCENE' ? 'scene' : 'combat');
-  }
-
-  async function promptLog(type) {
-    const text = prompt(`Log ${type}:`);
-    if (text) {
-      try {
-        await fetch('/api/session/notes/append', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ campaign: activeCampaign, text: `${type}: ${text}` })
-        });
-      } catch (e) {}
-    }
   }
 
   async function finalizeSession() {
@@ -3129,6 +3155,58 @@ function SessionTool() {
             </div>
           </div>
         )}
+        {notesOpen && (
+          <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setNotesOpen(false); }}>
+            <div className="modal-box notes-modal-box">
+              <div className="modal-header">
+                <span className="modal-title">📝 Session {sessionNumber} Notes</span>
+                <button className="modal-close" onClick={() => setNotesOpen(false)}>✕</button>
+              </div>
+              <div className="modal-body">
+                <div className="notes-tab-row">
+                  <button className={`notes-tab-btn${notesTab === 'quick' ? ' active' : ''}`} onClick={() => setNotesTab('quick')}>Quick Notes</button>
+                  <button className={`notes-tab-btn${notesTab === 'log' ? ' active' : ''}`} onClick={() => setNotesTab('log')}>Session Log</button>
+                </div>
+                {notesTab === 'quick' && (
+                  <textarea
+                    value={notesFreeform}
+                    onChange={e => setNotesFreeform(e.target.value)}
+                    placeholder="Raw notes — anything goes. Stream of consciousness, reminders, mid-session ideas..."
+                    rows={16}
+                    style={{ width: '100%' }}
+                  />
+                )}
+                {notesTab === 'log' && (
+                  <div>
+                    {[
+                      { key: 'keyEvents',        label: 'Key Events' },
+                      { key: 'npcsEncountered',  label: 'NPCs Encountered' },
+                      { key: 'lootFound',        label: 'Loot Found' },
+                      { key: 'playerDecisions',  label: 'Player Decisions' },
+                      { key: 'nextHook',         label: 'Next Hook / Cliffhanger' },
+                    ].map(({ key, label }) => (
+                      <div key={key} className="notes-field">
+                        <label>{label}</label>
+                        <textarea
+                          value={notesStructured[key] || ''}
+                          onChange={e => setNotesStructured(s => ({ ...s, [key]: e.target.value }))}
+                          rows={3}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="modal-footer">
+                {notesSaved && <span style={{ color: 'var(--gold)', fontSize: 13, marginRight: 'auto' }}>Saved ✓</span>}
+                <button className="btn btn-outline" onClick={() => setNotesOpen(false)}>Close</button>
+                <button className="btn" disabled={notesSaving} onClick={saveNotes}>
+                  {notesSaving ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {view === 'live' && (
           <div className="live-view">
             <div className="session-side">
@@ -3209,11 +3287,7 @@ function SessionTool() {
             <div className="session-side session-side-right">
               <div className="panel-title">Session {sessionNumber} {prepMode && <span className="context-val">(PREP)</span>}</div>
               {!prepMode && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <button className="btn log-btn" onClick={() => promptLog('Loot')}>💰 Log Loot</button>
-                  <button className="btn log-btn" onClick={() => promptLog('NPC')}>👤 Log NPC Met</button>
-                  <button className="btn log-btn" onClick={() => promptLog('Event')}>🎭 Log Plot Point</button>
-                </div>
+                <button className="btn log-btn" onClick={() => setNotesOpen(true)}>📝 Session Notes</button>
               )}
               {!prepMode && (
                 <div className="oracle-section">

@@ -383,6 +383,35 @@ async def append_note(req: NoteAppendRequest):
     
     return {"ok": True, "path": str(path)}
 
+class SaveNotesRequest(BaseModel):
+    campaign: str
+    sessionNumber: int
+    freeform: str = ""
+    structured: dict = {}
+
+@app.get("/api/session/notes/{campaign}/{session_number}")
+async def get_session_notes(campaign: str, session_number: int):
+    notes_path = CAMPAIGN_BASE / campaign / "sessions" / f"notes_{session_number}.json"
+    if not notes_path.exists():
+        return {"freeform": "", "structured": {
+            "keyEvents": "", "npcsEncountered": "", "lootFound": "",
+            "playerDecisions": "", "nextHook": ""
+        }}
+    return json.loads(notes_path.read_text())
+
+@app.post("/api/session/notes/save")
+async def save_session_notes(req: SaveNotesRequest):
+    sessions_dir = CAMPAIGN_BASE / req.campaign / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    notes_path = sessions_dir / f"notes_{req.sessionNumber}.json"
+    notes_path.write_text(json.dumps({
+        "sessionNumber": req.sessionNumber,
+        "freeform": req.freeform,
+        "structured": req.structured,
+        "lastUpdated": time.strftime("%Y-%m-%dT%H:%M:%S")
+    }, indent=2))
+    return {"ok": True}
+
 @app.get("/api/session/summaries/{campaign}")
 async def list_session_summaries(campaign: str):
     sessions_dir = CAMPAIGN_BASE / campaign / "sessions"
@@ -460,14 +489,38 @@ async def finalize_session(req: FinalizeRequest):
 
     if not raw_text:
         raise HTTPException(status_code=404, detail="No session notes or chat history found")
-    
+
+    # Load structured DM notes if they exist
+    structured_notes_text = ""
+    notes_path = camp_dir / "sessions" / f"notes_{req.sessionNumber}.json"
+    if notes_path.exists():
+        try:
+            nd = json.loads(notes_path.read_text())
+            parts = []
+            if nd.get("freeform", "").strip():
+                parts.append(f"Raw DM Notes:\n{nd['freeform'].strip()}")
+            s = nd.get("structured", {})
+            for label, key in [("Key Events", "keyEvents"), ("NPCs Encountered", "npcsEncountered"),
+                                ("Loot Found", "lootFound"), ("Player Decisions", "playerDecisions"),
+                                ("Next Hook", "nextHook")]:
+                if s.get(key, "").strip():
+                    parts.append(f"{label}:\n{s[key].strip()}")
+            if parts:
+                structured_notes_text = "\n\n".join(parts)
+        except Exception:
+            pass
+
     # AI Processing (Claude Sonnet recommended for reasoning)
-    system_prompt = f"""You are an expert D&D assistant. Summarize the following raw session notes into a structured Markdown log.
+    system_prompt = f"""You are an expert D&D assistant. Summarize the following session material into a structured Markdown log.
 Focus on: Plot Points, NPCs Met, Loot Found, PC Decisions, and Outstanding Questions.
 Be concise but thorough.
 
 Campaign: {req.campaign}
 Session: {req.sessionNumber}"""
+
+    user_content = f"Session Chat Log:\n{raw_text}"
+    if structured_notes_text:
+        user_content += f"\n\nDM's Session Notes:\n{structured_notes_text}"
 
     if not client:
         raise HTTPException(status_code=503, detail="Claude API unavailable: ANTHROPIC_API_KEY not configured")
@@ -477,7 +530,7 @@ Session: {req.sessionNumber}"""
             model="claude-sonnet-4-6",
             max_tokens=2000,
             system=system_prompt,
-            messages=[{"role": "user", "content": f"Raw Notes:\n{raw_text}"}],
+            messages=[{"role": "user", "content": user_content}],
         )
         summary_md = message.content[0].text
         
