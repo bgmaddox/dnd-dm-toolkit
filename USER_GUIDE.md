@@ -62,6 +62,11 @@ Quick-roll tables for those "I search the room" moments.
 - **Variety:** Includes tables for Travel Encounters, Dungeon Rooms, City Street Events, Local Rumors, and Random Trinkets.
 - **Traps:** Use the "Random Traps" table to instantly generate mechanical or magical hazards for a secure area.
 
+### 📚 DM's Learning Guide
+A built-in reference for new (and forgetful) DMs covering mindset, the three pillars of play, NPC craft, combat, improv, pacing, session prep, and more.
+- **Sidebar navigation:** Click any section heading in the left panel to jump directly to it.
+- **Always available:** Doesn't require an API key or campaign — useful mid-session as a quick rules reference.
+
 ### 🎭 Ambiance Tool
 Set the mood with a complete sensory experience.
 - **Visual Moods:** The toolkit's background glow shifts colors to match your active mood (e.g., warm amber for Tavern, cold blue for Dungeon).
@@ -90,6 +95,9 @@ The toolkit reads simple text files (Markdown) from the `campaign/` folder.
 
 - **To start a new campaign:** Create a new folder inside `campaign/` (e.g., `campaign/Strahd/`).
 - **Templates:** Use the files in `campaign/templates/` as a guide for your NPCs, locations, and session notes.
+
+
+
 ### Importing Characters from D&D Beyond
 
 The `scripts/fetch_character.py` script converts a D&D Beyond character sheet into a Markdown file the toolkit can read. D&D Beyond blocks automated fetches, so you first export the JSON via a browser bookmarklet, then run the script.
@@ -116,6 +124,16 @@ python scripts/fetch_character.py --file ~/Downloads/Aria_Vex.json --campaign LM
 ```
 
 Replace `Aria_Vex.json` with the downloaded filename and `LMoP` with your campaign folder name. The script writes a Markdown file to `campaign/<name>/pcs/` automatically. Repeat whenever a character levels up or changes gear.
+
+---
+
+---
+
+## 📋 Release Notes
+
+### v1.4.1
+- **Session Notes:** Replaced the old prompt() dialogs with a proper modal — two tabs for Quick Notes (freeform) and a structured Session Log (Key Events, NPCs, Loot, Player Decisions, Next Hook). Notes persist per session and are included in AI-generated summaries when you finalize.
+- **Bug fix:** Clicking a section link in the DM Guide sidebar (e.g. "Running Combat") no longer accidentally switches to the Combat tab. The guide's internal navigation now scrolls within the guide without changing the app's URL hash.
 
 ---
 
