@@ -790,7 +790,7 @@ function DMGuideTool() {
     const main = mainRef.current;
     if (!main) return;
     const sections = main.querySelectorAll('.section');
-    const links = main.parentElement.querySelectorAll('#guide-sidebar nav a');
+    const links = main.parentElement.querySelectorAll('#guide-sidebar nav a, a.back-top');
     const observer = new IntersectionObserver((entries) => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
@@ -801,7 +801,20 @@ function DMGuideTool() {
       });
     }, { rootMargin: '-30% 0px -60% 0px', root: main });
     sections.forEach(s => observer.observe(s));
-    return () => observer.disconnect();
+    // Prevent guide anchor links from changing the URL hash (which the App
+    // interprets as a tab-switch command). Scroll the target into view instead.
+    const handleNavClick = (e) => {
+      const href = e.currentTarget.getAttribute('href');
+      if (!href || !href.startsWith('#')) return;
+      e.preventDefault();
+      const target = main.querySelector(href);
+      if (target) target.scrollIntoView({ behavior: 'smooth' });
+    };
+    links.forEach(l => l.addEventListener('click', handleNavClick));
+    return () => {
+      observer.disconnect();
+      links.forEach(l => l.removeEventListener('click', handleNavClick));
+    };
   }, []);
 
   return (
