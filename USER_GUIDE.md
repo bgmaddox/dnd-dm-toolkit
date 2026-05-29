@@ -127,13 +127,27 @@ Replace `Aria_Vex.json` with the downloaded filename and `LMoP` with your campai
 
 ---
 
+## ⬆️ Updating to a New Version
+
+When a new version is available, a gold banner appears at the top of the app with a link to download it on GitHub.
+
+**To update:**
+1. Download the new zip from the release page and unzip it anywhere.
+2. Launch the new version — the setup wizard will run automatically.
+3. When asked *"Do you have a previous DM Toolkit installation?"*, click **Yes** and select your old install folder.
+4. The wizard will copy all your campaign folders over, then offer to import your API keys so you don't have to re-enter them.
+
+Your old folder is left untouched, so nothing is lost if something goes wrong.
+
 ---
 
 ## 📋 Release Notes
 
 ### v1.4.1
 - **Session Notes:** Replaced the old prompt() dialogs with a proper modal — two tabs for Quick Notes (freeform) and a structured Session Log (Key Events, NPCs, Loot, Player Decisions, Next Hook). Notes persist per session and are included in AI-generated summaries when you finalize.
-- **Bug fix:** Clicking a section link in the DM Guide sidebar (e.g. "Running Combat") no longer accidentally switches to the Combat tab. The guide's internal navigation now scrolls within the guide without changing the app's URL hash.
+- **Update notifications:** A banner appears in the app when a newer version is available on GitHub, with a direct link to the release.
+- **Migration wizard:** The setup wizard now guides you through importing campaign data and API keys from a previous installation — no manual file copying needed.
+- **Bug fix:** Clicking a section link in the DM Guide sidebar (e.g. "Running Combat") no longer accidentally switches to the Combat tab.
 
 ---
 
