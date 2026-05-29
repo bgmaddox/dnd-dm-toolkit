@@ -1,5 +1,6 @@
 import os
 import sys
+import shutil
 from pathlib import Path
 from dotenv import load_dotenv, set_key
 
@@ -76,10 +77,74 @@ def setup_wizard():
                 elif g_key:
                     messagebox.showwarning("Invalid Key", "The Gemini key provided seems too short to be valid.")
 
+        # Migration from a previous install
+        want_migrate = messagebox.askyesno(
+            "Import Previous Data",
+            "Do you have a previous DM Toolkit installation?\n\n"
+            "If so, your campaign notes, NPCs, and lore files can be imported automatically."
+        )
+        if want_migrate:
+            _migrate_from_previous(root, env_path)
+
         root.destroy()
     except Exception as e:
         print(f"Could not open setup window: {e}")
         print("Please create a .env file manually with ANTHROPIC_API_KEY=your_key")
+
+
+def _migrate_from_previous(root, current_env_path):
+    """Copy campaign data (and optionally .env) from a previous install folder."""
+    from tkinter import filedialog, messagebox
+
+    prev_dir = filedialog.askdirectory(
+        parent=root,
+        title="Select your previous DM Toolkit folder"
+    )
+    if not prev_dir:
+        return
+
+    prev = Path(prev_dir)
+
+    # Sanity check — make sure it looks like a DM Toolkit install
+    if not (prev / "server.py").exists() or not (prev / "campaign").exists():
+        messagebox.showwarning(
+            "Not Recognised",
+            "That folder doesn't look like a DM Toolkit installation.\n"
+            "Please select the folder that contains server.py and the campaign folder."
+        )
+        return
+
+    current_campaign = Path("campaign")
+    prev_campaign = prev / "campaign"
+    imported = []
+    skipped = []
+
+    for item in prev_campaign.iterdir():
+        if not item.is_dir():
+            continue
+        dest = current_campaign / item.name
+        if dest.exists():
+            skipped.append(item.name)
+        else:
+            shutil.copytree(item, dest)
+            imported.append(item.name)
+
+    # Copy .env only if the current one is still missing keys
+    prev_env = prev / ".env"
+    current_env = current_env_path
+    if prev_env.exists() and current_env.stat().st_size == 0:
+        shutil.copy2(prev_env, current_env)
+        load_dotenv(current_env, override=True)
+
+    lines = []
+    if imported:
+        lines.append(f"Imported: {', '.join(imported)}")
+    if skipped:
+        lines.append(f"Already present (skipped): {', '.join(skipped)}")
+    if not imported and not skipped:
+        lines.append("No campaign folders found in the previous install.")
+
+    messagebox.showinfo("Import Complete", "\n".join(lines))
 
 if __name__ == "__main__":
     setup_wizard()
