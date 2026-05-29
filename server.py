@@ -808,10 +808,11 @@ async def get_campaign_factions(campaign: str):
     if not factions_path.exists():
         return {"factions": []}
     text = factions_path.read_text()
+    _skip = {"relationship", "how to use", "how to use this file"}
     factions = [
         m.group(1).strip()
         for m in _re.finditer(r"^##\s+(.+)", text, _re.MULTILINE)
-        if "relationship" not in m.group(1).lower()
+        if not any(s in m.group(1).lower() for s in _skip)
     ]
     return {"factions": factions}
 
