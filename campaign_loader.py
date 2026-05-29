@@ -60,9 +60,13 @@ def _get_recent_summaries(campaign_path: Path, count=3) -> str:
     sessions_dir = campaign_path / "sessions"
     if not sessions_dir.exists():
         return ""
-    
-    summaries = sorted(sessions_dir.glob("session_*.md"), 
-                       key=lambda x: int(re.search(r"\d+", x.stem).group() or 0), 
+
+    def _session_num(p: Path) -> int:
+        m = re.search(r"\d+", p.stem)
+        return int(m.group()) if m else 0
+
+    summaries = sorted(sessions_dir.glob("session_*.md"),
+                       key=_session_num,
                        reverse=True)
     
     output = []

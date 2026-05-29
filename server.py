@@ -9,6 +9,7 @@ import os
 import time
 import threading
 from pathlib import Path
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 import re as _re
 from campaign_loader import load_campaign_context, list_campaigns
@@ -16,7 +17,7 @@ from campaign_loader import load_campaign_context, list_campaigns
 from setup_wizard import setup_wizard
 
 # Versioning
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 
 # PORTABLE=1 activates desktop-launcher mode: dynamic port, browser auto-open, setup wizard.
 # On Pi, this env var is never set — server starts on PORT (default 8502) with no wizard.
@@ -55,6 +56,10 @@ async def check_updates():
                 try:
                     curr = [int(x) for x in VERSION.split(".")]
                     late = [int(x) for x in latest_version.split(".")]
+                    # Pad to equal length so 1.4 vs 1.4.1 compares correctly.
+                    width = max(len(curr), len(late))
+                    curr += [0] * (width - len(curr))
+                    late += [0] * (width - len(late))
                     update_available = late > curr
                 except ValueError:
                     update_available = latest_version != VERSION
@@ -123,6 +128,38 @@ TOOLS_DIR = Path(__file__).parent / "tools"
 TACTICS_CACHE = TOOLS_DIR / "tactics_cache.json"
 SESSIONS_DIR = TOOLS_DIR / "sessions"
 CAMPAIGN_BASE = Path(__file__).parent / "campaign"
+
+# Serializes read-modify-write on the shared tactics cache file.
+_tactics_lock = threading.Lock()
+
+
+def safe_campaign(name: str) -> str:
+    """Validate a campaign name and guarantee its path stays inside CAMPAIGN_BASE.
+
+    Every filesystem endpoint that accepts a campaign name must call this — an
+    unvalidated name like '../../etc' would otherwise allow reads/writes outside
+    the campaign directory.
+    """
+    if not name or not _re.match(r"^[A-Za-z0-9_\- ]+$", name):
+        raise HTTPException(status_code=400, detail="Invalid campaign name")
+    base = CAMPAIGN_BASE.resolve()
+    target = (CAMPAIGN_BASE / name).resolve()
+    if target != base and base not in target.parents:
+        raise HTTPException(status_code=400, detail="Invalid campaign path")
+    return name
+
+
+# Hosts the server is permitted to fetch portrait images from. Prevents the
+# portrait proxy / downloader from being used for SSRF against internal hosts.
+PORTRAIT_ALLOWED_HOSTS = {"image.pollinations.ai"}
+_MAX_PORTRAIT_BYTES = 8 * 1024 * 1024  # 8 MB ceiling on fetched images
+
+
+def validate_portrait_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or (parsed.hostname or "") not in PORTRAIT_ALLOWED_HOSTS:
+        raise HTTPException(status_code=400, detail="Image URL host not allowed")
+    return url
 
 
 @app.get("/api/sessions")
@@ -287,20 +324,23 @@ class ChatRequest(BaseModel):
 
 @app.post("/api/ai/chat")
 async def chat(req: ChatRequest):
+    safe_campaign(req.campaign)
     # 1. Load Tiered Context
     context = load_campaign_context(
         campaign=req.campaign,
         query=req.query,
         token_budget=3500 # Leave room for history/response
     )
-    
+
     if not client:
         raise HTTPException(status_code=503, detail="Claude API unavailable: ANTHROPIC_API_KEY not configured")
 
     # 2. Prepare Messages — enforce user/assistant alternation (Anthropic requirement)
     raw_messages = []
     for msg in req.history:
-        role = "assistant" if msg["role"] == "assistant" else "user"
+        if not isinstance(msg, dict) or "content" not in msg:
+            continue
+        role = "assistant" if msg.get("role") == "assistant" else "user"
         raw_messages.append({"role": role, "content": msg["content"]})
 
     normalized: list[dict] = []
@@ -342,6 +382,7 @@ class SessionStartRequest(BaseModel):
 
 @app.post("/api/session/start")
 async def start_session(req: SessionStartRequest):
+    safe_campaign(req.campaign)
     camp_dir = CAMPAIGN_BASE / req.campaign
     if not camp_dir.exists():
         raise HTTPException(status_code=404, detail="Campaign not found")
@@ -371,6 +412,7 @@ class NoteAppendRequest(BaseModel):
 
 @app.post("/api/session/notes/append")
 async def append_note(req: NoteAppendRequest):
+    safe_campaign(req.campaign)
     camp_dir = CAMPAIGN_BASE / req.campaign
     transcripts_dir = camp_dir / "sessions" / "transcripts"
     transcripts_dir.mkdir(parents=True, exist_ok=True)
@@ -391,6 +433,7 @@ class SaveNotesRequest(BaseModel):
 
 @app.get("/api/session/notes/{campaign}/{session_number}")
 async def get_session_notes(campaign: str, session_number: int):
+    safe_campaign(campaign)
     notes_path = CAMPAIGN_BASE / campaign / "sessions" / f"notes_{session_number}.json"
     if not notes_path.exists():
         return {"freeform": "", "structured": {
@@ -401,6 +444,7 @@ async def get_session_notes(campaign: str, session_number: int):
 
 @app.post("/api/session/notes/save")
 async def save_session_notes(req: SaveNotesRequest):
+    safe_campaign(req.campaign)
     sessions_dir = CAMPAIGN_BASE / req.campaign / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
     notes_path = sessions_dir / f"notes_{req.sessionNumber}.json"
@@ -414,6 +458,7 @@ async def save_session_notes(req: SaveNotesRequest):
 
 @app.get("/api/session/summaries/{campaign}")
 async def list_session_summaries(campaign: str):
+    safe_campaign(campaign)
     sessions_dir = CAMPAIGN_BASE / campaign / "sessions"
     if not sessions_dir.exists():
         return {"sessions": []}
@@ -431,6 +476,7 @@ async def list_session_summaries(campaign: str):
 
 @app.get("/api/session/chat/{campaign}/{session_number}")
 async def get_chat_history(campaign: str, session_number: int):
+    safe_campaign(campaign)
     chat_path = CAMPAIGN_BASE / campaign / "sessions" / f"chat_{session_number}.json"
     if not chat_path.exists():
         return {"history": []}
@@ -439,6 +485,7 @@ async def get_chat_history(campaign: str, session_number: int):
 
 @app.post("/api/session/chat/{campaign}/{session_number}")
 async def save_chat_history(campaign: str, session_number: int, body: dict):
+    safe_campaign(campaign)
     sessions_dir = CAMPAIGN_BASE / campaign / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
     chat_path = sessions_dir / f"chat_{session_number}.json"
@@ -448,6 +495,7 @@ async def save_chat_history(campaign: str, session_number: int, body: dict):
 
 @app.get("/api/session/prep/{campaign}/{session_number}")
 async def get_prep_history(campaign: str, session_number: int):
+    safe_campaign(campaign)
     chat_path = CAMPAIGN_BASE / campaign / "sessions" / f"chat_{session_number}_prep.json"
     if not chat_path.exists():
         return {"history": []}
@@ -456,6 +504,7 @@ async def get_prep_history(campaign: str, session_number: int):
 
 @app.post("/api/session/prep/{campaign}/{session_number}")
 async def save_prep_history(campaign: str, session_number: int, body: dict):
+    safe_campaign(campaign)
     sessions_dir = CAMPAIGN_BASE / campaign / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
     chat_path = sessions_dir / f"chat_{session_number}_prep.json"
@@ -469,6 +518,7 @@ class FinalizeRequest(BaseModel):
 
 @app.post("/api/session/finalize")
 async def finalize_session(req: FinalizeRequest):
+    safe_campaign(req.campaign)
     camp_dir = CAMPAIGN_BASE / req.campaign
     raw_text = None
 
@@ -484,7 +534,8 @@ async def finalize_session(req: FinalizeRequest):
         if chat_path.exists():
             history = json.loads(chat_path.read_text())
             raw_text = "\n\n".join(
-                f"[{m['role'].upper()}]: {m['content']}" for m in history
+                f"[{m.get('role', 'user').upper()}]: {m.get('content', '')}"
+                for m in history if isinstance(m, dict)
             )
 
     if not raw_text:
@@ -597,6 +648,8 @@ Respond with JSON only:
 
     # Fall back to Claude if Gemini unavailable or failed
     if raw is None:
+        if not client:
+            raise HTTPException(status_code=503, detail="No AI provider available: configure ANTHROPIC_API_KEY or GEMINI_API_KEY")
         try:
             message = client.messages.create(
                 model="claude-haiku-4-5-20251001",
@@ -616,11 +669,18 @@ Respond with JSON only:
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"JSON parse error: {e}")
 
-    cache = {}
-    if TACTICS_CACHE.exists():
-        cache = json.loads(TACTICS_CACHE.read_text())
-    cache[slug] = tactics_data
-    TACTICS_CACHE.write_text(json.dumps(cache, indent=2))
+    # Serialize read-modify-write so concurrent requests don't clobber the cache.
+    with _tactics_lock:
+        cache = {}
+        if TACTICS_CACHE.exists():
+            try:
+                cache = json.loads(TACTICS_CACHE.read_text())
+            except Exception:
+                cache = {}
+        cache[slug] = tactics_data
+        tmp = TACTICS_CACHE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cache, indent=2))
+        os.replace(tmp, TACTICS_CACHE)
 
     return {"tactics": tactics_data, "cached": False}
 
@@ -656,6 +716,7 @@ async def save_npc(body: dict):
     md_path = None
     campaign = body.get("campaign", "").strip()
     if campaign:
+        safe_campaign(campaign)
         camp_npcs_dir = CAMPAIGN_BASE / campaign / "npcs"
         camp_npcs_dir.mkdir(parents=True, exist_ok=True)
         slug = _re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -714,15 +775,18 @@ def _fetch_image_bytes(image_url: str) -> bytes:
     import urllib.request
     req = urllib.request.Request(image_url, headers={"User-Agent": "DMToolkit/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+        return resp.read(_MAX_PORTRAIT_BYTES + 1)[:_MAX_PORTRAIT_BYTES]
 
 
 @app.get("/api/portrait-proxy")
 async def portrait_proxy(url: str):
     from fastapi.responses import Response
+    validate_portrait_url(url)
     try:
         data = await asyncio.to_thread(_fetch_image_bytes, url)
         return Response(content=data, media_type="image/png")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Portrait fetch failed: {e}")
 
@@ -734,6 +798,7 @@ async def save_portrait(npc_id: str, body: dict):
     image_url = body.get("imageUrl", "")
     if not image_url:
         raise HTTPException(status_code=400, detail="imageUrl required")
+    validate_portrait_url(image_url)
     PORTRAITS_DIR.mkdir(parents=True, exist_ok=True)
     portrait_path = PORTRAITS_DIR / f"{npc_id}.png"
     try:
@@ -760,7 +825,7 @@ class NewCampaignRequest(BaseModel):
 
 
 @app.post("/api/campaigns/create")
-async def create_campaign(req: NewCampaignRequest):
+async def create_campaign_full(req: NewCampaignRequest):
     safe_name = _re.sub(r"[^\w\s-]", "", req.name).strip().replace(" ", "_")
     if not safe_name:
         raise HTTPException(400, "Invalid campaign name")
@@ -804,6 +869,7 @@ async def create_campaign(req: NewCampaignRequest):
 
 @app.get("/api/campaign/factions")
 async def get_campaign_factions(campaign: str):
+    safe_campaign(campaign)
     factions_path = CAMPAIGN_DIR / campaign / "FACTIONS.md"
     if not factions_path.exists():
         return {"factions": []}
@@ -819,6 +885,7 @@ async def get_campaign_factions(campaign: str):
 
 @app.get("/api/campaign/locations")
 async def get_campaign_locations(campaign: str):
+    safe_campaign(campaign)
     loc_dir = CAMPAIGN_DIR / campaign / "locations"
     if not loc_dir.exists():
         return {"locations": []}
@@ -836,6 +903,7 @@ async def get_campaign_locations(campaign: str):
 
 @app.get("/api/campaign/context")
 async def get_campaign_context(campaign: str, hints: str = ""):
+    safe_campaign(campaign)
     hint_list = [h.strip() for h in hints.split(",") if h.strip()] if hints else []
     context = load_campaign_context(campaign, hint_list)
     return {"context": context, "campaign": campaign}
@@ -843,6 +911,7 @@ async def get_campaign_context(campaign: str, hints: str = ""):
 
 @app.get("/api/campaign/search")
 async def search_campaign(campaign: str, q: str):
+    safe_campaign(campaign)
     if not q.strip():
         return {"results": []}
     try:
@@ -964,7 +1033,7 @@ class CreateCampaignRequest(BaseModel):
     name: str
 
 @app.post("/api/campaign/create")
-async def create_campaign(req: CreateCampaignRequest):
+async def create_campaign_simple(req: CreateCampaignRequest):
     # Sanitize name for folder
     folder_name = _re.sub(r"[^a-z0-9]+", "_", req.name.lower()).strip("_")
     if not folder_name:
@@ -1034,6 +1103,9 @@ async def delete_campaign_entity(campaign: str, type: str, slug: str):
 
 @app.post("/api/campaign/save_entity")
 async def save_campaign_entity(req: SaveEntityRequest):
+    safe_campaign(req.campaign)
+    if req.type not in ("npc", "location"):
+        raise HTTPException(status_code=400, detail="Invalid type")
     camp_dir = CAMPAIGN_BASE / req.campaign
     if not camp_dir.exists():
         raise HTTPException(status_code=404, detail="Campaign not found")
