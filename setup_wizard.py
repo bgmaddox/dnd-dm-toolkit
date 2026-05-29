@@ -129,12 +129,22 @@ def _migrate_from_previous(root, current_env_path):
             shutil.copytree(item, dest)
             imported.append(item.name)
 
-    # Copy .env only if the current one is still missing keys
+    # Offer to copy API keys from the previous install
     prev_env = prev / ".env"
-    current_env = current_env_path
-    if prev_env.exists() and current_env.stat().st_size == 0:
-        shutil.copy2(prev_env, current_env)
-        load_dotenv(current_env, override=True)
+    if prev_env.exists():
+        load_dotenv(prev_env)
+        prev_has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+        load_dotenv(current_env_path, override=True)
+        current_has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+        if prev_has_key and not current_has_key:
+            copy_keys = messagebox.askyesno(
+                "Import API Keys",
+                "The previous installation has API keys saved.\n\n"
+                "Copy them to the new installation?"
+            )
+            if copy_keys:
+                shutil.copy2(prev_env, current_env_path)
+                load_dotenv(current_env_path, override=True)
 
     lines = []
     if imported:
