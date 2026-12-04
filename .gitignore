@@ -7,3 +7,6 @@ __pycache__/
 .claude/
 design/last*.md
 dist/
+
+# Purchased/copyrighted rulebook PDFs: local reference only, never commit (public repo)
+D&D 5e Complete Collection/

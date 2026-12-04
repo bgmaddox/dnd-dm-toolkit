@@ -45,7 +45,7 @@ git push
 ## Local Development
 
 - **Run:** `python server.py` (activate `.venv` first: `source .venv/bin/activate`)
-- **Environment:** `.venv/` in project root, Python 3.13, dependencies in `requirements.txt`
+- **Environment:** `.venv/` in project root, Python 3.14.3, dependencies in `requirements.txt`
 
 ## Pi Deployment
 
