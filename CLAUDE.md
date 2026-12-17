@@ -30,6 +30,12 @@ Version scheme: `MAJOR.MINOR.PATCH`
 - MINOR — new features, tool additions
 - MAJOR — breaking changes or full rewrites
 
+### What goes in the package
+
+`scripts/package.py` copies an **allowlist** (`INCLUDE_DIRS`, `INCLUDE_FILES`) and refuses any `.pdf` or `.env`.
+A new top-level file or folder the app needs must be added there, or it silently won't ship. (The old denylist
+shipped the 3.6 GB rulebook PDFs, `CLAUDE.md` and `GEMINI.md` until 2026-12-17.) The PDFs now live in `../RPG/`.
+
 ### dist rebuild steps
 
 ```bash
