@@ -7,10 +7,14 @@ from pathlib import Path
 
 # Configuration
 PROJECT_NAME = "DM_Toolkit"
-# Directories to exclude from the final package
-EXCLUDE_DIRS = {".git", ".venv", "__pycache__", ".claude", "archive", "dist", "design", "scripts"}
-# Files to exclude from the final package root
-EXCLUDE_FILES = {".env", ".DS_Store", ".gitignore", ".geminiignore", "README.md"}
+# What goes in the package: an allowlist, so anything else in the project folder stays out.
+# (A denylist once let the local rulebook PDFs, CLAUDE.md and GEMINI.md into the zip.)
+INCLUDE_DIRS = ["campaign", "tools", "utils"]
+INCLUDE_FILES = ["server.py", "campaign_loader.py", "setup_wizard.py", "requirements.txt",
+                 "run_toolkit.bat", "run_toolkit.command", "USER_GUIDE.md"]
+# Never shipped, wherever they turn up: secrets, notes and copyrighted books.
+FORBIDDEN_SUFFIXES = {".pdf", ".env"}
+IGNORE = shutil.ignore_patterns('*.pyc', '__pycache__', '.DS_Store', '.env', '*.pdf')
 
 def get_version():
     """Extract version from server.py"""
@@ -43,21 +47,22 @@ def package():
     dist_dir.mkdir()
     build_dir.mkdir()
 
-    # 2. Copy files
-    for item in root_dir.iterdir():
-        if item.name in EXCLUDE_DIRS:
-            continue
-        if item.name in EXCLUDE_FILES:
-            continue
-        if item.name.endswith(".zip"):
-            continue
-
+    # 2. Copy files (allowlist only)
+    for name in INCLUDE_DIRS + INCLUDE_FILES:
+        item = root_dir / name
+        if not item.exists():
+            sys.exit(f"  Error: {name} is in the package allowlist but missing from the project")
         if item.is_dir():
-            print(f"  Copying directory: {item.name}")
-            shutil.copytree(item, build_dir / item.name, ignore=shutil.ignore_patterns('*.pyc', '__pycache__', '.DS_Store'))
+            print(f"  Copying directory: {name}")
+            shutil.copytree(item, build_dir / name, ignore=IGNORE)
         else:
-            print(f"  Copying file: {item.name}")
-            shutil.copy2(item, build_dir / item.name)
+            print(f"  Copying file: {name}")
+            shutil.copy2(item, build_dir / name)
+
+    bad = [f for f in build_dir.rglob('*') if f.suffix.lower() in FORBIDDEN_SUFFIXES]
+    if bad:
+        shutil.rmtree(dist_dir)
+        sys.exit("  Error: refusing to package forbidden files:\n" + "\n".join(f"    {f}" for f in bad))
 
     # 3. Create macOS App Wrapper (if on macOS)
     if sys.platform == 'darwin':
